@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#f4d5a5">
+<title>DUNE — Physics Arcade</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f4d5a5;font-family:system-ui,-apple-system,sans-serif;touch-action:none;user-select:none}
+#game{display:block;width:100vw;height:100dvh}
+#hud{position:fixed;inset:env(safe-area-inset-top) 0 auto 0;padding:16px 18px;display:flex;justify-content:space-between;align-items:flex-start;color:#513522;pointer-events:none}
+.stat{font-weight:900;font-size:clamp(20px,5vw,30px);text-shadow:0 2px 0 #fff8}
+.small{font-size:12px;letter-spacing:2px;opacity:.7}
+#message{position:fixed;top:24%;left:0;width:100%;text-align:center;color:#67442d;font-weight:900;font-size:clamp(17px,5vw,25px);text-shadow:0 2px #fff8;pointer-events:none}
+#controls{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 22px);display:flex;gap:12px;justify-content:center;padding:0 18px}
+button{border:0;border-radius:20px;padding:17px 20px;min-width:0;flex:1;max-width:230px;background:#805338;color:#fff7e8;font-size:17px;font-weight:900;box-shadow:0 5px 0 #5f3b27}
+button:active{transform:translateY(3px);box-shadow:0 2px 0 #5f3b27}
+#overlay{position:fixed;inset:0;background:#4b3324a8;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{width:min(440px,100%);background:#fff0d6;border-radius:30px;padding:28px 22px;text-align:center;color:#583b27;box-shadow:0 18px 50px #442b2544}
+h1{font-size:54px;letter-spacing:8px;margin:0 0 2px}p{line-height:1.5;color:#866448}
+.card button{display:block;width:100%;max-width:none;margin-top:12px}
+#hint{font-size:11px;opacity:.65;margin-top:12px}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div><div class="small">SCORE</div><div class="stat" id="score">0</div></div><div style="text-align:right"><div class="small">COINS</div><div class="stat" id="coins">0</div></div></div>
+<div id="message"></div>
+<div id="controls" class="hidden">
+<button id="jump">JUMP</button><button id="boost">HOLD TO BOOST</button><button id="pause" style="flex:.55">Ⅱ</button>
+</div>
+<div id="overlay"><div class="card"><h1>DUNE</h1><div style="letter-spacing:3px;font-size:11px">PHYSICS ARCADE</div><p>Springe über die Scoring-Linie, sammle Münzen und lande sanft auf den Dünen.</p><button id="start">SPIELEN</button><p id="hint">JUMP: antippen · BOOST: gedrückt halten · Gute Landungen bringen Tempo.</p></div></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let W=0,H=0,dpr=1,mode='menu',last=0,world=0,score=0,coins=0,best=Number(localStorage.duneBest||0),coinBank=Number(localStorage.duneCoins||0);
+let ball={x:0,y:0,vx:260,vy:0,r:18,angle:0,ground:true,alive:true};
+let boost=false,particles=[],coinList=[],gateX=700,awarded=false,combo=0,toast='',toastUntil=0,camX=0,runTime=0;
+const TAU=Math.PI*2;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ball.r=Math.max(14,Math.min(23,W*.047));}
+addEventListener('resize',resize);resize();
+function ground(x){return H*.72+Math.sin(x*.0025)*H*.052+Math.sin(x*.00091+1.2)*H*.026+Math.sin(x*.00038)*H*.016}
+function reset(){world=0;score=0;coins=0;combo=0;runTime=0;gateX=700;awarded=false;coinList=[];particles=[];ball={x:0,y:ground(0)-ball.r,vx:260,vy:0,r:ball.r,angle:0,ground:true,alive:true};camX=0;for(let x=360;x<5000;x+=430+Math.random()*180)coinList.push({x,y:ground(x)-100-Math.random()*55,taken:false});$('score').textContent=0;$('coins').textContent=0;$('message').textContent='';}
+function start(){reset();mode='play';$('overlay').classList.add('hidden');$('controls').classList.remove('hidden');}
+function say(t){toast=t;toastUntil=performance.now()+850;$('message').textContent=t;}
+function jump(){if(mode!=='play'||!ball.ground)return;ball.ground=false;ball.vy=-760;say('JUMP!');}
+function crash(){mode='over';boost=false;coinBank+=coins;localStorage.duneCoins=coinBank;if(score>best){best=score;localStorage.duneBest=best}$('controls').classList.add('hidden');$('overlay').classList.remove('hidden');$('overlay').querySelector('h1').textContent='RUN OVER';$('overlay').querySelector('p').textContent=`Score ${score} · Best ${best} · Münzen ${coins} (Gesamt ${coinBank})`; $('start').textContent='NOCHMAL SPIELEN';}
+function update(dt){
+if(mode!=='play')return;runTime+=dt;
+const accel=boost?920:0;ball.vx+=accel*dt;ball.vx*=boost?1:Math.pow(.985,dt*60);ball.vx=Math.max(170,Math.min(920,ball.vx));
+ball.vy+=1750*dt;if(boost&&!ball.ground)ball.vy-=210*dt;
+const was=ball.ground,oldY=ball.y;ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;
+let gy=ground(ball.x)-ball.r;
+if(ball.y>=gy&&ball.vy>=0){let impact=ball.vy;ball.y=gy;ball.vy=0;ball.ground=true;if(!was){let slope=(ground(ball.x+5)-ground(ball.x-5))/10;let angle=Math.abs(Math.atan(slope));if(impact>1000||angle>.82){crash();return;}if(impact<390&&angle<.32){combo++;ball.vx=Math.min(980,ball.vx*1.05);say('PERFECT LANDING');}else{combo=0;ball.vx*=.94;say('SAFE LANDING');}gateX=ball.x+700;awarded=false;}}
+else ball.ground=false;
+ball.angle+=ball.vx*dt/ball.r;
+if(!awarded&&!ball.ground&&oldY>H*.61&&ball.y<=H*.61){score+=1+Math.min(4,Math.floor(combo/5));awarded=true;$('score').textContent=score;say('POINT +1');}
+for(const c of coinList){if(!c.taken&&Math.hypot(c.x-ball.x,c.y-ball.y)<ball.r+18){c.taken=true;coins++;$('coins').textContent=coins;for(let i=0;i<8;i++)particles.push({x:c.x,y:c.y,vx:(Math.random()-.5)*170,vy:(Math.random()-.5)*170,life:.45});}}
+coinList=coinList.filter(c=>!c.taken&&c.x>ball.x-150);let far=coinList.length?Math.max(...coinList.map(c=>c.x)):ball.x;if(far<ball.x+2600){for(let x=far+400;x<ball.x+3400;x+=430+Math.random()*180)coinList.push({x,y:ground(x)-100-Math.random()*55,taken:false});}
+for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;}particles=particles.filter(p=>p.life>0);
+camX+=(ball.x-W*.28-camX)*(1-Math.exp(-5*dt));
+if(performance.now()>toastUntil)$('message').textContent=combo>1?`COMBO ${combo}x`:'';
+}
+function draw(){
+ctx.clearRect(0,0,W,H);
+let sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#f3d4a3');sky.addColorStop(1,'#fae9c9');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ctx.fillStyle='#fff0c8';ctx.beginPath();ctx.arc(W*.78,H*.19,Math.min(W,H)*.055,0,TAU);ctx.fill();
+for(let layer=0;layer<3;layer++){ctx.beginPath();ctx.moveTo(0,H);for(let sx=0;sx<=W+10;sx+=8){let wx=sx+camX*(.12+layer*.12);let y=H*(.57+layer*.07)+Math.sin(wx*.002+layer)*H*.025+Math.sin(wx*.0007+layer)*H*.018;ctx.lineTo(sx,y);}ctx.lineTo(W,H);ctx.closePath();ctx.fillStyle=['#e8c18d','#e2ae72','#d99a58'][layer];ctx.fill();}
+ctx.save();ctx.translate(-camX,0);
+ctx.beginPath();ctx.moveTo(ball.x-1800,H);for(let x=ball.x-1800;x<ball.x+W+1800;x+=8)ctx.lineTo(x,ground(x));ctx.lineTo(ball.x+W+1800,H);ctx.closePath();ctx.fillStyle='#d99a58';ctx.fill();
+ctx.beginPath();for(let x=ball.x-1800;x<ball.x+W+1800;x+=8){if(x===ball.x-1800)ctx.moveTo(x,ground(x));else ctx.lineTo(x,ground(x));}ctx.strokeStyle='#a9683e';ctx.lineWidth=5;ctx.stroke();
+ctx.setLineDash([12,10]);ctx.strokeStyle='rgba(255,255,255,.85)';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(ball.x-1800,H*.61);ctx.lineTo(ball.x+W+1800,H*.61);ctx.stroke();ctx.setLineDash([]);
+for(const c of coinList)if(!c.taken){ctx.fillStyle='#ffe69a';ctx.beginPath();ctx.arc(c.x,c.y,13,0,TAU);ctx.fill();ctx.strokeStyle='#b77b35';ctx.lineWidth=3;ctx.stroke();}
+for(const p of particles){ctx.globalAlpha=Math.max(0,p.life/.45);ctx.fillStyle='#fff1a8';ctx.beginPath();ctx.arc(p.x,p.y,4,0,TAU);ctx.fill();}ctx.globalAlpha=1;
+if(ball.alive){ctx.save();ctx.translate(ball.x,ball.y);ctx.rotate(ball.angle);ctx.fillStyle='#4a3022';ctx.globalAlpha=.16;ctx.beginPath();ctx.ellipse(4,ball.r+8,ball.r*1.1,5,0,0,TAU);ctx.fill();ctx.globalAlpha=1;ctx.fillStyle='#fff4d6';ctx.strokeStyle='#6d4935';ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,0,ball.r,0,TAU);ctx.fill();ctx.stroke();ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-ball.r*.32,-ball.r*.34,ball.r*.2,0,TAU);ctx.fill();ctx.restore();}
+ctx.restore();
+}
+function frame(t){let dt=Math.min(.032,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(frame);}
+$('start').addEventListener('click',start);
+$('jump').addEventListener('pointerdown',e=>{e.preventDefault();jump();});
+const b=$('boost');b.addEventListener('pointerdown',e=>{e.preventDefault();boost=true;});['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>boost=false));
+$('pause').addEventListener('click',()=>{if(mode==='play'){mode='pause';boost=false;$('overlay').classList.remove('hidden');$('overlay').querySelector('h1').textContent='PAUSE';$('overlay').querySelector('p').textContent='Tippe auf WEITER, um fortzufahren.';$('start').textContent='WEITER';$('start').onclick=()=>{mode='play';$('overlay').classList.add('hidden');$('start').onclick=start;};}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='play'){$('pause').click();}});
+reset();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
